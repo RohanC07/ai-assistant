@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Assistant</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>AI Assistant</h1>
+    <button id="new" type="button">New chat</button>
+  </header>
+  <main id="log" aria-live="polite">
+    <p id="empty">What can I help you with?</p>
+  </main>
+  <form id="form">
+    <textarea id="input" rows="1" maxlength="50000" placeholder="Message the assistant" aria-label="Message" autofocus></textarea>
+    <button id="send" type="submit">Send</button>
+  </form>
+  <script src="/static/app.js"></script>
+</body>
+</html>
