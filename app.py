@@ -1,4 +1,4 @@
-"""A small web chat assistant powered by Claude."""
+"""A small web chat assistant powered by Claude or a free local model."""
 
 import json
 import os
@@ -8,10 +8,20 @@ from pathlib import Path
 import anthropic
 from flask import Flask, Response, abort, request
 
-MODEL = os.environ.get("ASSISTANT_MODEL", "claude-opus-5-6")
+from local_model import LocalModelError, stream_chat
+
+DEFAULT_MODELS = {"claude": "claude-opus-5-6", "ollama": "gemma4:12b"}
+PROVIDER = os.environ.get("ASSISTANT_PROVIDER", "claude")
+if PROVIDER not in DEFAULT_MODELS:
+    raise SystemExit("ASSISTANT_PROVIDER must be 'claude' or 'ollama'.")
+MODEL = os.environ.get("ASSISTANT_MODEL", DEFAULT_MODELS[PROVIDER])
+OLLAMA_URL = "http://127.0.0.1:11434"
+OLLAMA_CONTEXT = int(os.environ.get("OLLAMA_CONTEXT", "16384"))
 EFFORT = os.environ.get("ASSISTANT_EFFORT", "medium")
 PORT = int(os.environ.get("PORT", "8000"))
-SYSTEM_PROMPT = (Path(__file__).parent / "system_prompt.txt").read_text(encoding="utf-8")
+SYSTEM_PROMPT = (Path(__file__).parent / "system_prompt.txt").read_text(encoding="utf-8").strip()
+CLAUDE_PROMPT = SYSTEM_PROMPT + " Search the web when an answer depends on current information."
+LOCAL_PROMPT = SYSTEM_PROMPT + " You cannot access the web, so say so when a question needs current information."
 TOOLS = [{"type": "web_search_20260318", "name": "web_search", "max_uses": 5}]
 MAX_MESSAGE_CHARS = 50_000
 MAX_RESUMES = 5
@@ -40,7 +50,9 @@ def get_client():
 
 
 def describe_error(error):
-    """Turn an API error into something useful to the person chatting."""
+    """Turn an error into something useful to the person chatting."""
+    if isinstance(error, LocalModelError):
+        return str(error)
     if isinstance(error, anthropic.AuthenticationError):
         return "Claude rejected your credentials. Check your API key or sign in again."
     if isinstance(error, anthropic.PermissionDeniedError):
@@ -62,7 +74,7 @@ def describe_error(error):
     return "Something went wrong. Check that your Claude credentials are set, then see the server log."
 
 
-def run_turn(conversation, text):
+def run_claude_turn(conversation, text):
     """Yield UI events for one turn. History is saved only if the turn succeeds."""
     pending = [{"role": "user", "content": text}]
     sources = {}
@@ -72,7 +84,7 @@ def run_turn(conversation, text):
         with get_client().beta.messages.stream(
             model=MODEL,
             max_tokens=64000,
-            system=SYSTEM_PROMPT,
+            system=CLAUDE_PROMPT,
             messages=conversation.messages + pending,
             tools=TOOLS,
             output_config={"effort": EFFORT},
@@ -118,6 +130,25 @@ def run_turn(conversation, text):
     yield {"type": "done", "truncated": message.stop_reason == "max_tokens"}
 
 
+def run_local_turn(conversation, text):
+    """Yield UI events for one turn. History is saved only if the turn succeeds."""
+    user = {"role": "user", "content": text}
+    messages = [{"role": "system", "content": LOCAL_PROMPT}, *conversation.messages, user]
+    answer, reason = "", None
+    for chunk in stream_chat(OLLAMA_URL, MODEL, messages, OLLAMA_CONTEXT):
+        piece = chunk.get("message", {}).get("content")
+        if piece:
+            answer += piece
+            yield {"type": "text", "text": piece}
+        if chunk.get("done"):
+            reason = chunk.get("done_reason")
+    if not answer or reason not in {"stop", "length"}:
+        yield {"type": "error", "text": "The reply was cut off. Try again."}
+        return
+    conversation.messages += [user, {"role": "assistant", "content": answer}]
+    yield {"type": "done", "truncated": reason == "length"}
+
+
 @app.before_request
 def local_requests_only():
     # Stops other websites from reaching this server through DNS rebinding.
@@ -155,7 +186,8 @@ def chat():
     def generate():
         with conversation.lock:
             try:
-                for event in run_turn(conversation, text):
+                turn = run_local_turn if PROVIDER == "ollama" else run_claude_turn
+                for event in turn(conversation, text):
                     yield json.dumps(event) + "\n"
             except Exception as error:
                 app.logger.exception("Chat request failed")
@@ -165,5 +197,5 @@ def chat():
 
 
 if __name__ == "__main__":
-    print(f"Open http://localhost:{PORT}")
+    print(f"Using {MODEL}. Open http://localhost:{PORT}")
     app.run(host="127.0.0.1", port=PORT, threaded=True)
