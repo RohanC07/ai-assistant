@@ -1,6 +1,6 @@
 """A local stand-in for the Claude API, so tests need no key and cost nothing.
 
-The last user message picks the behaviour: "search", "refuse", "fail", "slow" or anything else.
+The last user message picks the behaviour: "search", "refuse", "fail", "broke", "invalid", "slow" or anything else.
 """
 
 import json
@@ -33,10 +33,16 @@ class FakeClaude(BaseHTTPRequestHandler):
         resumed = last["role"] == "assistant"
         text = "" if resumed else last["content"]
 
-        if text == "fail":
-            error = {"type": "error", "error": {"type": "authentication_error", "message": "bad key"}}
+        errors = {
+            "fail": (401, "authentication_error", "bad key"),
+            "broke": (400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API."),
+            "invalid": (400, "invalid_request_error", "Bad setting."),
+        }
+        if text in errors:
+            status, kind, message = errors[text]
+            error = {"type": "error", "error": {"type": kind, "message": message}}
             data = json.dumps(error).encode()
-            self.send_response(401)
+            self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()

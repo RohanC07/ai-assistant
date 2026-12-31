@@ -52,7 +52,11 @@ def describe_error(error):
     if isinstance(error, anthropic.APIStatusError):
         if error.status_code >= 500:
             return "Claude is temporarily unavailable. Try again shortly."
-        return f"Claude couldn't process the request: {error.message}"
+        body = error.body if isinstance(error.body, dict) else {}
+        detail = (body.get("error") or {}).get("message") or f"error {error.status_code}"
+        if "credit balance is too low" in detail:
+            return "Your Claude Console account is out of API credits. Add some under Billing in the Console."
+        return f"Claude couldn't process the request: {detail}"
     if isinstance(error, anthropic.APIConnectionError):
         return "Couldn't reach Claude. Check your internet connection."
     return "Something went wrong. Check that your Claude credentials are set, then see the server log."

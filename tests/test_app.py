@@ -52,11 +52,14 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(len(FakeClaude.requests), 2)
 
     def test_failed_turns_are_not_remembered(self):
-        for text, expected in [("refuse", "declined"), ("fail", "credentials")]:
+        cases = [("refuse", "declined"), ("fail", "credentials"), ("broke", "out of API credits"),
+                 ("invalid", "the request: Bad setting.")]
+        for text, expected in cases:
             with self.subTest(text):
                 events = self.ask(text)
                 self.assertEqual(events[-1]["type"], "error")
                 self.assertIn(expected, events[-1]["text"])
+                self.assertNotIn("{", events[-1]["text"])
                 self.assertEqual(self.history(), [])
 
     def test_rejects_bad_requests(self):
